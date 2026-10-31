@@ -258,9 +258,16 @@ def backfill():
     gql = GraphQL(os.environ["GITHUB_TOKEN"])
     meta = {r[0]: r for r in rows}
     ids = list(meta)
+    gone = 0
     for k in range(0, len(ids), 40):
-        for node in gql.run(OUTCOME_Q, {"ids": ids[k:k + 40]})["nodes"]:
+        chunk = ids[k:k + 40]
+        for node_id, node in zip(chunk, gql.run(OUTCOME_Q, {"ids": chunk}, allow_not_found=True)["nodes"]):
             if not node:
+                # deleted, or transferred to another repo: record it once so the report can exclude it
+                gone += 1
+                con.execute("INSERT INTO outcomes VALUES (?,?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET "
+                            "checked_at=excluded.checked_at, state=excluded.state",
+                            (meta[node_id][1], datetime.now(timezone.utc).isoformat(), "GONE", "[]", None, None))
                 continue
             n = node["number"]
             author = next(r[3] for r in rows if r[1] == n)
@@ -283,7 +290,7 @@ def backfill():
     con.commit()
     con.close()
     vol.commit()
-    print(f"outcomes updated for {len(ids)} issues")
+    print(f"outcomes updated for {len(ids)} issues ({gone} deleted or transferred)")
 
 
 @app.function(image=image, volumes={MNT: vol}, timeout=300)
@@ -314,5 +321,7 @@ def report():
               f"LLM cost ${cost:.4f} total, ${1000*cost/max(n,1):.2f} per 1k issues")
     ag = con.execute("SELECT COUNT(agent_sig), SUM(agent_cost), COUNT(agent_error) FROM predictions").fetchone()
     print(f"agent runs {ag[0]}, agent cost ${ag[1] or 0:.4f}, agent errors {ag[2]}")
+    gone = con.execute("SELECT COUNT(*) FROM outcomes WHERE state = 'GONE'").fetchone()[0]
+    print(f"issues deleted or transferred since prediction: {gone}")
     by_ver = con.execute("SELECT config_version, COUNT(*) FROM predictions GROUP BY 1").fetchall()
     print("rows by config version:", dict(by_ver))

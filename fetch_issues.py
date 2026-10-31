@@ -106,7 +106,9 @@ class GraphQL:
             self.s.headers["Authorization"] = f"bearer {token}"
         self.s.headers["User-Agent"] = "k8s-issue-router"
 
-    def run(self, query, variables, max_tries=8):
+    def run(self, query, variables, max_tries=8, allow_not_found=False):
+        """allow_not_found: a deleted or transferred node comes back as null data plus a
+        NOT_FOUND error; return the partial data instead of failing the whole call."""
         delay = 2.0
         for attempt in range(1, max_tries + 1):
             try:
@@ -135,7 +137,9 @@ class GraphQL:
                 if "RATE_LIMITED" in msg:
                     print(f"  rate limited; wait {delay:.0f}s", file=sys.stderr)
                     time.sleep(delay); delay = min(delay * 2, 300); continue
-                raise RuntimeError(f"GraphQL errors: {msg}")
+                if not (allow_not_found and data.get("data")
+                        and all(e.get("type") == "NOT_FOUND" for e in data["errors"])):
+                    raise RuntimeError(f"GraphQL errors: {msg}")
 
             rl = data["data"].get("rateLimit")
             if rl and rl["remaining"] < 100:
