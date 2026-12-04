@@ -193,7 +193,12 @@ def poll():
     labels, catalog = sig_catalog("/root/data/raw/sigs.yaml")
     client = anthropic.Anthropic(max_retries=4)   # SDK retries 429/5xx with exponential backoff
     day = now.strftime("%Y-%m-%d")
-    for n in reversed(new):  # oldest first
+    if len(new) > 50:  # backlog after an outage: catch up in chunks so one run stays under the timeout
+        print(f"backlog of {len(new)}; doing the oldest 50 now, the rest on the next runs")
+        new = new[-50:]
+    for i, n in enumerate(reversed(new)):  # oldest first
+        if i and i % 10 == 0:
+            vol.commit()  # persist progress to the volume, not only to the local SQLite file
         t0 = time.time()
         text = clean_text(n["title"], n["body"] or "")
         m2_sig, m2_conf, m2_ms = m2(text)

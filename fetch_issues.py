@@ -128,6 +128,10 @@ class GraphQL:
                 # Big pages sometimes time out server-side; caller may shrink page
                 print(f"  HTTP {r.status_code}; retry in {delay:.0f}s", file=sys.stderr)
                 time.sleep(delay); delay = min(delay * 2, 300); continue
+            if r.status_code == 401:
+                raise RuntimeError("HTTP 401 Bad credentials: GITHUB_TOKEN is expired or revoked. "
+                                   "Make a new token, update .env, then re-run "
+                                   "`modal secret create k8s-router --from-dotenv .env --force`.")
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code}: {r.text[:500]}")
 
