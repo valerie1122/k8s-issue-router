@@ -1,6 +1,6 @@
 """Compare the GitHub token in local .env with the one Modal's secret gives the service.
 
-Prints only length, the public prefix and a short hash -- never the token itself.
+Prints only length, the type prefix (ghp_ or gith) and a short hash -- never the token itself.
 
     set -a && source .env && set +a && python3 -m modal run check_token.py
 """
@@ -14,7 +14,7 @@ image = modal.Image.debian_slim().pip_install("requests")
 
 
 def fingerprint(t):
-    return f"len={len(t)} prefix={t[:11]!r} sha={hashlib.sha256(t.encode()).hexdigest()[:8]}"
+    return f"len={len(t)} prefix={t[:4]!r} sha={hashlib.sha256(t.encode()).hexdigest()[:8]}"
 
 
 def github_status(t):
