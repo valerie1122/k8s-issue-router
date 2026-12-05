@@ -324,8 +324,29 @@ def report():
         p95 = sorted(lat)[min(len(lat) - 1, round(0.95 * (len(lat) - 1)))] / 1000  # nearest-rank
         print(f"latency p50 {p50:.1f}s p95 {p95:.1f}s (n={len(lat)}); "
               f"LLM cost ${cost:.4f} total, ${1000*cost/max(n,1):.2f} per 1k issues")
-    ag = con.execute("SELECT COUNT(agent_sig), SUM(agent_cost), COUNT(agent_error) FROM predictions").fetchone()
-    print(f"agent runs {ag[0]}, agent cost ${ag[1] or 0:.4f}, agent errors {ag[2]}")
+    ag = con.execute("SELECT COUNT(agent_sig), SUM(agent_cost) FROM predictions").fetchone()
+    print(f"agent runs {ag[0]}, agent cost ${ag[1] or 0:.4f}")
+    # 'too_short' and 'budget' are deliberate skips, not failures: show them apart from real errors
+    for col in ("llm_error", "agent_error"):
+        rows = con.execute(f"SELECT substr({col}, 1, 70), COUNT(*) FROM predictions "
+                           f"WHERE {col} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 6").fetchall()
+        print(f"{col}: " + ("none" if not rows else "; ".join(f"{c}x {e}" for e, c in rows)))
+    # predictions made long after the issue was opened (the token outage backlog) are reported apart
+    def split(rows):
+        late = [r for r in rows if r[11] and (datetime.fromisoformat(r[11]) -
+                datetime.fromisoformat(r[7].replace("Z", "+00:00"))).total_seconds() > 3600]
+        return [r for r in rows if r not in late], late
+    q2 = con.execute("""SELECT p.number, p.decision, p.decided_sig, p.m2_sig, p.llm_sig, p.total_ms,
+                              p.llm_cost, p.created_at, o.sig_labels, o.first_sig_at, o.routed_by, p.seen_at
+                       FROM predictions p LEFT JOIN outcomes o ON o.number = p.number""").fetchall()
+    for name, rows in zip(("on time (<1h)", "late (backlog)"), split(q2)):
+        lab2 = [r for r in rows if r[8] and json.loads(r[8])]
+        a2 = [r for r in lab2 if r[1] == "auto"]
+        h2 = sum(r[2] in json.loads(r[8]) for r in a2)
+        print(f"{name}: seen {len(rows)}, labeled {len(lab2)}, auto {len(a2)}, correct {h2}")
+    weeks = con.execute("SELECT strftime('%Y-%W', created_at), COUNT(*) FROM predictions "
+                        "GROUP BY 1 ORDER BY 1").fetchall()
+    print("issues by created week:", dict(weeks))
     gone = con.execute("SELECT COUNT(*) FROM outcomes WHERE state = 'GONE'").fetchone()[0]
     print(f"issues deleted or transferred since prediction: {gone}")
     by_ver = con.execute("SELECT config_version, COUNT(*) FROM predictions GROUP BY 1").fetchall()
